@@ -5,3 +5,5 @@
 *
 !Dockerfile
 !Gemfile.plugins
+!patches/
+!patches/*.patch

@@ -1,5 +1,5 @@
 # Custom OpenProject image = upstream all-in-one + the
-# openproject-meeting_markdown_export plugin.
+# openproject-meeting_markdown_export plugin + the iCal VTODO export patch.
 #
 # We layer the plugin onto the PINNED upstream image and `bundle install`
 # against the upstream Gemfile.lock (kept in the image, NOT shipped here).
@@ -17,6 +17,12 @@ RUN apt-get update -qq \
 
 WORKDIR /app
 COPY --chown=app:app Gemfile.plugins /app/Gemfile.plugins
+COPY patches/0001-ical-vtodo-export.patch /tmp/ical-vtodo-export.patch
+
+# Backport of the opt-in VTODO export for calendar subscriptions
+# (upstream PR: https://github.com/opf/openproject/pull/27337).
+# Remove this layer once the upstream release includes the feature.
+RUN cd /app && patch -p1 < /tmp/ical-vtodo-export.patch && rm /tmp/ical-vtodo-export.patch
 
 USER app
 # Add the plugin on top of the upstream lockfile (converge, don't re-resolve).

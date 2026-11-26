@@ -6,9 +6,10 @@ hard-won specifics of this setup that are not obvious from the chart alone.
 
 ## Current baseline (as of last session)
 
-- **OpenProject 17.6.0**, image `ghcr.io/gliax/openproject:17.6.0`
+- **OpenProject 17.6.0**, image `ghcr.io/gliax/openproject:17.6.0-vtodo1`
   (upstream `openproject/openproject:17.6.0` + the
-  `openproject-meeting_markdown_export` plugin; rails 8.1.3, hocuspocus v4.2.0).
+  `openproject-meeting_markdown_export` plugin + the iCal VTODO export patch;
+  rails 8.1.3, hocuspocus v4.2.0).
 - Deployed in namespace `openproject` on DOKS cluster **`k8s-glia1`**
   (kubeconfig context `do-tor1-k8s-glia1`).
 - Pod healthy at `replicas=1`, `strategy: Recreate`, running on its **own

@@ -15,17 +15,18 @@ secrets** — the repo is intentionally public and contains no plaintext secrets
 | | |
 |---|---|
 | **Release / namespace** | `openproject` / `openproject` |
-| **App version (image)** | OpenProject **17.6.0** (`ghcr.io/gliax/openproject:17.6.0`) |
+| **App version (image)** | OpenProject **17.6.0** (`ghcr.io/gliax/openproject:17.6.0-vtodo1`) |
 | **Site** | `project.glia.org` |
 | **Cluster** | DOKS `do-tor1-k8s-glia1` (ingress `nginx`, issuer `letsencrypt-prod`) |
 | **Database** | DigitalOcean managed PostgreSQL (external `DATABASE_URL`) |
-| **Customisation** | `openproject-meeting_markdown_export` plugin (bundled in the image) |
+| **Customisation** | `openproject-meeting_markdown_export` plugin + iCal VTODO export patch (bundled in the image) |
 
 ## Layout
 
 ```
 openproject/
-├── Chart.yaml                    # local thin chart (appVersion 17.0.4)
+├── Chart.yaml                    # local thin chart (appVersion 17.6.0)
+├── patches/                      # temporary upstream backports baked into the image
 ├── values.yaml                   # Glia config — SECRET-FREE
 ├── values.secret.example.yaml    # documents the secret shape (no values)
 ├── templates/                    # deployment / service / ingress / pvc / configmap

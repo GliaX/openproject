@@ -9,10 +9,11 @@
 namespace: openproject
 
 image:
-  # Custom image bundling the openproject-meeting_markdown_export plugin on top
-  # of the upstream all-in-one image. See Dockerfile + build-image.yml.
+  # Custom image bundling the openproject-meeting_markdown_export plugin and the
+  # iCal VTODO export patch on top of the upstream all-in-one image. See
+  # Dockerfile + build-image.yml.
   repository: ghcr.io/gliax/openproject
-  tag: "17.6.0"
+  tag: "17.6.0-vtodo1"
   pullPolicy: Always
 
 replicaCount: 1
