@@ -15,7 +15,7 @@ secrets** — the repo is intentionally public and contains no plaintext secrets
 | | |
 |---|---|
 | **Release / namespace** | `openproject` / `openproject` |
-| **App version (image)** | OpenProject **17.6.0** (`ghcr.io/gliax/openproject:17.6.0-vtodo1`) |
+| **App version (image)** | OpenProject **17.6.0** (`ghcr.io/gliax/openproject:17.6.0-vtodo2`) |
 | **Site** | `project.glia.org` |
 | **Cluster** | DOKS `do-tor1-k8s-glia1` (ingress `nginx`, issuer `letsencrypt-prod`) |
 | **Database** | DigitalOcean managed PostgreSQL (external `DATABASE_URL`) |

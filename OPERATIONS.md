@@ -6,7 +6,7 @@ hard-won specifics of this setup that are not obvious from the chart alone.
 
 ## Current baseline (as of last session)
 
-- **OpenProject 17.6.0**, image `ghcr.io/gliax/openproject:17.6.0-vtodo1`
+- **OpenProject 17.6.0**, image `ghcr.io/gliax/openproject:17.6.0-vtodo2`
   (upstream `openproject/openproject:17.6.0` + the
   `openproject-meeting_markdown_export` plugin + the iCal VTODO export patch;
   rails 8.1.3, hocuspocus v4.2.0).

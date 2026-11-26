@@ -15,7 +15,7 @@ index a250c2d01cd..a0817487e36 100644
        if call.present? && call.success?
 diff --git a/modules/calendar/app/services/calendar/create_vtodo_service.rb b/modules/calendar/app/services/calendar/create_vtodo_service.rb
 new file mode 100644
-index 00000000000..a6e50ad88a8
+index 00000000000..5caee9a7a00
 --- /dev/null
 +++ b/modules/calendar/app/services/calendar/create_vtodo_service.rb
 @@ -0,0 +1,122 @@
@@ -61,7 +61,7 @@ index 00000000000..a6e50ad88a8
 +  # Passing dates=due omits DTSTART when a DUE is present. Thunderbird draws a
 +  # task bar from DTSTART to DUE, so the due-only mode keeps the calendar to one
 +  # task per due date while still preserving start-only work packages.
-+  class CreateVTodoService < CreateICalService
++  class CreateVtodoService < CreateICalService
 +    PRIORITY_MAP = {
 +      "Immediate" => 1,
 +      "Urgent" => 1,
@@ -142,7 +142,7 @@ index 00000000000..a6e50ad88a8
 +  end
 +end
 diff --git a/modules/calendar/app/services/calendar/ical_response_service.rb b/modules/calendar/app/services/calendar/ical_response_service.rb
-index 9279670fa94..d6151a56fd5 100644
+index 9279670fa94..89cf4918c60 100644
 --- a/modules/calendar/app/services/calendar/ical_response_service.rb
 +++ b/modules/calendar/app/services/calendar/ical_response_service.rb
 @@ -82,12 +82,20 @@ module Calendar
@@ -161,7 +161,7 @@ index 9279670fa94..d6151a56fd5 100644
 +
 +    def ical_service
 +      if params[:export].to_s == "vtodo"
-+        ::Calendar::CreateVTodoService
++        ::Calendar::CreateVtodoService
 +      else
 +        ::Calendar::CreateICalService
 +      end
