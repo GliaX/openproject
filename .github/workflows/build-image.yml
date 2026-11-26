@@ -5,12 +5,12 @@ name: build-image
 # change, or on manual dispatch. The Actions GITHUB_TOKEN has packages:write,
 # so no extra secrets are needed.
 #
-# NOTE on base-image drift: the upstream `openproject/openproject:17` tag is a
-# moving target. The image currently deployed (ghcr.io/gliax/openproject:17.0.4)
-# was imported from the prior Docker-host build to preserve the exact running
-# version. Re-running this workflow rebuilds against the LATEST :17 (an
-# effective OpenProject upgrade) — do so deliberately and run the in-app
-# migrations. See README.md "Image build & version drift".
+# NOTE on base-image drift: the Dockerfile pins the upstream base
+# (`openproject/openproject:17.6.0`), which matches the image currently deployed
+# (ghcr.io/gliax/openproject:17.6.0, chart appVersion 17.6.0). Moving to a new
+# upstream tag is a deliberate OpenProject upgrade: bump the Dockerfile FROM,
+# chart `appVersion`/`image.tag`, build a new image tag, then deploy and run the
+# in-app migrations. See README.md "Image build & version drift".
 
 on:
   workflow_dispatch:
