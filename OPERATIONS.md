@@ -6,10 +6,16 @@ hard-won specifics of this setup that are not obvious from the chart alone.
 
 ## Current baseline (as of last session)
 
-- **OpenProject 17.6.0**, image `ghcr.io/gliax/openproject:17.6.0-vtodo2`
-  (upstream `openproject/openproject:17.6.0` + the
-  `openproject-meeting_markdown_export` plugin + the iCal VTODO export patch;
-  rails 8.1.3, hocuspocus v4.2.0).
+- **OpenProject 18.0.3**, image `ghcr.io/gliax/openproject:18.0.3-vtodo2`
+  (upstream `openproject/openproject:18.0.3` + the
+  `openproject-meeting_markdown_export` plugin pinned to commit b94d154 + the
+  iCal VTODO export patch; Ruby 4.0.10, Rails 8.1.4.1, hocuspocus v4.7.1).
+- Database: DigitalOcean managed **PostgreSQL 17.12**; the 18 migration
+  installed **pgvector 0.8.7** in `pg_catalog`. Current data: 356 migrations,
+  261 public tables, 1334 work packages, 107 projects, 421 attachments.
+- Post-18 admin state: all 25 statuses have categories (see "18.0 upgrade
+  notes"); one migrated Task variant "Task without Approved by" is used by
+  105 projects.
 - Deployed in namespace `openproject` on DOKS cluster **`k8s-glia1`**
   (kubeconfig context `do-tor1-k8s-glia1`).
 - Pod healthy at `replicas=1`, `strategy: Recreate`, running on its **own
@@ -29,13 +35,13 @@ hard-won specifics of this setup that are not obvious from the chart alone.
 | Public DNS | `*.glia.org` → `159.203.50.191` = `office.emlondon.ca` = ingress-nginx LoadBalancer |
 | Ingress | class `nginx`; **cluster-direct** (NO reverse proxy on `auth.emlondon.ca`) |
 | TLS | cert-manager, `cluster-issuer: letsencrypt-prod`, HTTP-01 |
-| Database | DigitalOcean managed Postgres `db-postgresql-tor1-15038-…:25061/openproject_pool` (external; not in-cluster) |
+| Database | DigitalOcean managed PostgreSQL 17.12 `db-postgresql-tor1-15038-…:25061/openproject_glia` (external; not in-cluster) |
 | Image | `ghcr.io/gliax/openproject:<ver>` (public package) = upstream all-in-one + plugin |
 | Secrets | GitHub Actions repo secrets → K8s Secret `openproject-secrets` (never in git) |
 | Assets | PVC `openproject-assets` (RWO, `do-block-storage`, `helm.sh/resource-policy: keep`), node-pinned |
 | Old Docker host | `auth.emlondon.ca` (`mail.emlondon.ca`, `174.138.112.166`) — the previous Docker deployment, now **OFF** |
 
-The all-in-one image runs **puma + GoodJob (20 threads) + hocuspocus + memcached + apache + postfix** under one supervisord.
+The all-in-one image runs **puma + GoodJob (configured 5 threads) + hocuspocus + memcached + caddy + postfix** under one supervisord.
 
 ## The non-obvious rules (read before touching anything)
 
@@ -48,7 +54,7 @@ The all-in-one image runs **puma + GoodJob (20 threads) + hocuspocus + memcached
 7. **Pin the image tag + converge on the upstream lockfile.** `FROM openproject/openproject:<ver>` (pinned; the `:17` tag is moving). Do NOT ship a `Gemfile.lock` — `bundle install` converges on the image's own lockfile so rails stays at the OpenProject-supported version.
 8. **Keep `.helmignore`.** Helm has no default ignore; without it helm packages `.git/` and fails ("chart file … larger than 5242880") if any git object exceeds 5 MB.
 9. **No concurrent helm operations.** Concurrent deploys (CI + manual, or multiple pushes) corrupt the release ("another operation is in progress" / pending-rollback). `deploy.yml` has a `concurrency` group; never run a local `helm` command while CI is deploying.
-10. **Re-pushing the same tag won't re-pull.** With `IfNotPresent`, the node caches by tag. Either use a unique tag per build or `imagePullPolicy: Always` (currently `Always`).
+10. **Re-pushing the same tag won't re-pull.** The chart uses `imagePullPolicy: IfNotPresent`, so the node caches by tag — always publish a **new unique tag** for every rebuild (do not reuse/re-push `:18.0.3-vtodo2`). The unique tag also avoids a mandatory ~3 GB pull on every pod restart.
 11. **OpenProject runs on its own dedicated node.** The pod selects node label `glia.workload=openproject` and tolerates the matching taint; that taint keeps **all other workloads off** the node (only DaemonSets like cilium/csi/kube-proxy remain). This is why a small instance gets the whole 8 GB. The label+taint live on the **node/pool**, not the chart — if the node is ever replaced you must re-apply them (see "Dedicated node" below). The chart also keeps a `node.kubernetes.io/memory-pressure` toleration as a safety net.
 12. **Attachment uploads are capped at two layers.** ingress-nginx `proxy-body-size` (**defaults to `1m`** — the usual "~1 MB" culprit) and OpenProject `attachment_max_size` (KB; image default 5120 = 5 MB). Both are currently **100 MB** (`100m` / `OPENPROJECT_ATTACHMENT_MAX_SIZE=102400`). A ConfigMap-only change reaches a running pod only via the `checksum/config` rollout annotation.
 
@@ -82,43 +88,106 @@ helm upgrade --install openproject . -n openproject      # or push to main
 ```bash
 # 1. Pick the target (latest stable on Docker Hub; -rc/dev are NOT stable)
 curl -s 'https://hub.docker.com/v2/repositories/openproject/openproject/tags?page_size=100&ordering=last_updated' \
-  | jq -r '[.results[].name | select(test("^(17|18)\\d*\\.\\d+\\.\\d+$"))] | sort_by(split(".")|map(tonumber))|last'
+  | jq -r '[.results[].name | select(test("^(17|18|19)\\d*\\.\\d+\\.\\d+$"))] | sort_by(split(".")|map(tonumber))|last'
 ```
 
-**2. Backup FIRST (and verify the dump is complete!).**
+**2. Backup FIRST (and verify both DB and assets).** Keep backups outside the
+repo dir, mode 600. Use a file inside the pod and `cat` it out (a raw pipe can
+truncate); use a compressed assets tar and verify checksums.
 
 ```bash
-# DB — write to a FILE, do not pipe (piping can TRUNCATE; see Gotchas)
-kubectl -n openproject exec deploy/openproject -- sh -c \
-  'pg_dump --format=custom --no-owner "$DATABASE_URL" > /tmp/op.dump'
-kubectl -n openproject cp deploy/openproject:/tmp/op.dump ./openproject-$(date +%F).dump
-# VERIFY completeness — must list ALL ~170 tables, no "end of file" error:
-pg_restore --list ./openproject-*.dump | grep -c 'TABLE DATA'   # expect ~171
-pg_restore -f /tmp/check.sql --data-only ./openproject-*.dump   # must exit 0, no truncation
+POD=$(kubectl -n openproject get pod -l app.kubernetes.io/name=openproject -o jsonpath='{.items[0].metadata.name}')
+DEST="$HOME/workspace/glia-server/openproject-upgrade-$(date +%F)" # private, not the chart dir
+mkdir -p "$DEST" && chmod 700 "$DEST"
 
-# Assets (PVC) — keep off-repo
-kubectl -n openproject exec deploy/openproject -- tar cf - -C /var/openproject/assets . > ./assets.tar
+# DB — write to a file inside the pod, then stream it out
+kubectl -n openproject exec "$POD" -- sh -c 'pg_dump --format=custom --no-owner "$DATABASE_URL" > /tmp/op.dump'
+kubectl -n openproject exec "$POD" -- cat /tmp/op.dump > "$DEST/openproject-db-$(date +%F).dump"
+kubectl -n openproject exec "$POD" -- rm -f /tmp/op.dump
+# VERIFY: TABLE DATA count should match public tables (~261 on 18.0.3)
+pg_restore --list "$DEST"/openproject-db-*.dump | grep -c 'TABLE DATA'
+pg_restore --data-only --file /dev/null "$DEST"/openproject-db-*.dump   # must exit 0
+sha256sum "$DEST"/openproject-db-*.dump | tee "$DEST/db.sha256"
+
+# Assets — gzip inside the pod; verify tar and checksums (a raw tar stream once came out short)
+kubectl -n openproject exec "$POD" -- sh -c 'tar czf - -C /var/openproject/assets .' > "$DEST/openproject-assets-$(date +%F).tar.gz"
+tar -tzf "$DEST"/openproject-assets-*.tar.gz > /dev/null
+sha256sum "$DEST"/openproject-assets-*.tar.gz | tee "$DEST/assets.sha256"
 ```
 
-**3. Build the new image** (needs a gh token with `write:packages`).
+Also save the non-secret Helm baseline (`helm get values --all`, `helm get manifest`)
+and record DO daily backups (`doctl databases backups <cluster-id>`).
+Rehearse restoring the DB into a scratch PostgreSQL 17 and running the new image
+against it before touching production.
+
+**3. Build the new image before the chart bump reaches `main`.**
 
 ```bash
-# Edit Dockerfile: FROM openproject/openproject:<NEW_VER>
-# (ensure it still ends with USER root, has the build-dep apt line, no shipped Gemfile.lock)
-docker build -t ghcr.io/gliax/openproject:<NEW_VER> .
-docker push  ghcr.io/gliax/openproject:<NEW_VER>
+# Edit Dockerfile: FROM openproject/openproject:<NEW_VER> (keep the plugin ref pinned;
+# ensure the Dockerfile still ends with USER root, has the build-dep apt line,
+# and ships no Gemfile.lock).
+git checkout -b upgrade/<ver>
+git commit -am "Upgrade OpenProject <OLD> -> <NEW>"
+git push -u origin upgrade/<ver>
+gh workflow run build-image.yml --repo GliaX/openproject --ref upgrade/<ver> -f tag=<NEW_VER>-vtodoN
+gh run watch <run-id> --repo GliaX/openproject
+# verify the published tag before merging
 ```
 
-**4. Update the chart:** `Chart.yaml` `appVersion` and `values.yaml` `image.tag` → `<NEW_VER>`.
+Do NOT push the chart bump to `main` first: `deploy.yml` auto-deploys on push
+to `main` and would fail if the image isn't published yet.
 
-**5. Deploy:** push to `main` (deploy.yml runs, concurrency-controlled, `--atomic --timeout 10m`) — the pod auto-runs `db:migrate` on boot. Watch:
+**4. Update the chart:** `Chart.yaml` `version` (bump), `appVersion`, and
+`values.yaml` `image.tag` → `<NEW_VER>`. Keep the tag unique; `imagePullPolicy`
+is `IfNotPresent` (a re-pushed tag won't re-pull).
+
+**5. Deploy:** merge the branch to `main` (deploy.yml runs, concurrency-controlled,
+`--atomic --timeout 10m`) — the pod auto-runs `db:migrate` on boot. Watch:
 
 ```bash
+helm -n openproject history openproject
+kubectl -n openproject rollout status deploy/openproject
 kubectl -n openproject logs deploy/openproject | grep -iE 'migrat|Database setup|Booting Puma|exited'
 curl -sS -o /dev/null -w '%{http_code}\n' https://project.glia.org/
 ```
 
-If it fails, `helm uninstall openproject` + `helm install openproject . -n openproject` (the assets PVC and the app Secret/Cert survive — see Recovery), then restore the DB dump if migrations half-ran.
+If it fails, `helm uninstall openproject` + `helm install openproject . -n openproject` (the assets PVC and the app Secret/Cert survive — see Recovery), **then restore the DB dump if migrations half-ran** — do not simply point the old image at a migrated database. See "Rollback" below.
+
+## 18.0 upgrade notes (17.6.0 -> 18.0.3, 2026-12-22)
+
+- **PostgreSQL / pgvector:** staying on DO PostgreSQL 17.12 is supported. The
+  18 migration creates `vector` in `pg_catalog`; the non-superuser app role
+  `openproject_glia` is allowed to do this on DO managed PostgreSQL. The AIO
+  `PGVERSION=18` startup check only applies to the bundled local DB
+  (`DATABASE_URL` empty or `127.0.0.1`); our external DB bypasses it. A DO
+  PG17→18 migration is a separate task.
+- **Schema:** 209 -> 356 migrations, 203 -> 261 public tables, max migration
+  `20261127145724`; `vector` 0.8.7 added. Journals grew 7788 -> 8193 during
+  the rehearsal (`Meetings::SyncJournalsJob`).
+- **Status categories:** 18 requires every status to have a category
+  (`to_do`, `in_progress`, `closed`). Migration only auto-sets closed statuses.
+  On 2026-12-22 the remaining statuses were assigned: To-do = New, In
+  specification, Specified, Confirmed, To be scheduled, Scheduled; In progress
+  = In progress, Developed, In testing, Tested, Test failed, On hold, First
+  article inspection, 10–90 inspection statuses; Closed = Closed, Rejected,
+  Final inspection (auto). This also keeps the VTODO export's status mapping
+  correct (uncategorized in-progress statuses would export as NEEDS-ACTION).
+- **Type variant migration:** 18 created a `created_by_migration` Task variant
+  **"Task without Approved by"** (variant id 14) used by 105 projects. Review it
+  in Work package types administration before switching/deleting anything.
+- **Integrations:** Meetings API durations are now ISO 8601 strings; Nextcloud
+  integration requires Nextcloud >=33 and OpenProject Integration app >=3.3.0.
+- **Rollback:** 18 migrations are forward-only. Rehearsed 2026-12-22: restore
+  the verified DB dump into a fresh DB (as `doadmin` or with extension owners
+  handled), restore assets from the tarball if needed, then deploy
+  `17.6.0-vtodo2`. The app role has no CREATEDB; use
+  `doctl databases connection <cluster-id> --show` for admin credentials.
+  Restore into a new database and update `DATABASE_URL` if in doubt; never run
+  17.6 against the migrated schema.
+- Local rehearsal (2026-12-22) verified: image build + plugin + VTODO patch,
+  migration, login/API/attachment sha256, VTODO, meeting Markdown export, and
+  full rollback to 17.6.0-vtodo2. Outbound mail was captured by a local
+  Mailpit on an internal-only Docker network.
 
 ## Troubleshooting (symptom → fix)
 

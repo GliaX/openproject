@@ -4,8 +4,8 @@
 # We layer the plugin onto the PINNED upstream image and `bundle install`
 # against the upstream Gemfile.lock (kept in the image, NOT shipped here).
 # Bundler converges on the locked versions and only adds the plugin, so rails
-# stays at the OpenProject-supported 8.0.x instead of jumping to 8.1.x.
-FROM openproject/openproject:17.6.0
+# stays at the version shipped/supported by the pinned OpenProject base image.
+FROM openproject/openproject:18.0.3
 
 # The published runtime image ships no compiler; re-add just enough to build the
 # extra gem (matches upstream docker/prod/setup/preinstall-common.sh).

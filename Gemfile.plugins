@@ -1,5 +1,5 @@
 group :opf_plugins do
   gem "openproject-meeting_markdown_export",
       git: "https://github.com/tareko/openproject-markdown-exporter.git",
-      branch: "main"
+      ref: "b94d154336ec8d80fc3cadc600abeb33bc4b8955"
 end
