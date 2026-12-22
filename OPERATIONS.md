@@ -10,19 +10,26 @@ hard-won specifics of this setup that are not obvious from the chart alone.
   (upstream `openproject/openproject:18.0.3` + the
   `openproject-meeting_markdown_export` plugin pinned to commit b94d154 + the
   iCal VTODO export patch; Ruby 4.0.10, Rails 8.1.4.1, hocuspocus v4.7.1).
-- Database: DigitalOcean managed **PostgreSQL 17.12**; the 18 migration
-  installed **pgvector 0.8.7** in `pg_catalog`. Current data: 356 migrations,
-  261 public tables, 1334 work packages, 107 projects, 421 attachments.
+- Database: DigitalOcean managed **PostgreSQL 17.12**, connected via the
+  **direct endpoint (:25060/openproject_glia)** — the 18 migration installed
+  **pgvector 0.8.7** in `pg_catalog`. Current data (post-upgrade):
+  356 migrations, 261 public tables, 1339 work packages, 107 projects,
+  425 attachments (422 pre-existing + 3 report/list attachments added to #1488),
+  90 users, 8216 journals.
 - Post-18 admin state: all 25 statuses have categories (see "18.0 upgrade
-  notes"); one migrated Task variant "Task without Approved by" is used by
-  105 projects.
+  notes"); one migrated Task variant `Task without Approved by ` (variant id
+  14; **DB name has a trailing space**) is used by 105 projects / 899 Task work
+  packages. Lists: `~/workspace/glia-server/openproject-task-without-approved-by-2026-12-22.csv`
+  and `...-projects-2026-12-22.csv` (also attached to WP #1488).
 - Deployed in namespace `openproject` on DOKS cluster **`k8s-glia1`**
   (kubeconfig context `do-tor1-k8s-glia1`).
 - Pod healthy at `replicas=1`, `strategy: Recreate`, running on its **own
   dedicated node** — selected by label `glia.workload=openproject`, whose taint
   keeps every other workload off it (see "Dedicated node" below).
 - Memory: request 1Gi / limit **8Gi**; puma workers=1, GoodJob threads=5.
-  Steady state ≈ **3.6 GB** (3 Rails processes: puma master + worker + GoodJob).
+  Measured ~**2.1 GiB** RSS shortly after the 18.0.3 boot (was ~3.6 GB
+  pre-upgrade). Monitor over the first days; 18.0.x can change memory use
+  under load.
 - Attachments up to **100 MB** (ingress `proxy-body-size: 100m` + OpenProject
   `attachment_max_size=102400` KB — rule 12).
 - TLS via cert-manager `letsencrypt-prod`, cert valid (renews automatically).
@@ -35,7 +42,7 @@ hard-won specifics of this setup that are not obvious from the chart alone.
 | Public DNS | `*.glia.org` → `159.203.50.191` = `office.emlondon.ca` = ingress-nginx LoadBalancer |
 | Ingress | class `nginx`; **cluster-direct** (NO reverse proxy on `auth.emlondon.ca`) |
 | TLS | cert-manager, `cluster-issuer: letsencrypt-prod`, HTTP-01 |
-| Database | DigitalOcean managed PostgreSQL 17.12 `db-postgresql-tor1-15038-…:25061/openproject_glia` (external; not in-cluster) |
+| Database | DigitalOcean managed PostgreSQL 17.12 `db-postgresql-tor1-15038-…:25060/openproject_glia` — **direct endpoint** since 2026-12-22 (the `:25061/openproject_pool` transaction pool broke prepared statements after the 18 migration; see 18.0 notes) |
 | Image | `ghcr.io/gliax/openproject:<ver>` (public package) = upstream all-in-one + plugin |
 | Secrets | GitHub Actions repo secrets → K8s Secret `openproject-secrets` (never in git) |
 | Assets | PVC `openproject-assets` (RWO, `do-block-storage`, `helm.sh/resource-policy: keep`), node-pinned |
@@ -161,9 +168,25 @@ If it fails, `helm uninstall openproject` + `helm install openproject . -n openp
   `PGVERSION=18` startup check only applies to the bundled local DB
   (`DATABASE_URL` empty or `127.0.0.1`); our external DB bypasses it. A DO
   PG17→18 migration is a separate task.
-- **Schema:** 209 -> 356 migrations, 203 -> 261 public tables, max migration
-  `20261127145724`; `vector` 0.8.7 added. Journals grew 7788 -> 8193 during
-  the rehearsal (`Meetings::SyncJournalsJob`).
+- **Schema / deploy:** 209 -> 356 migrations, 203 -> 261 public tables, max
+  migration `20261127145724`; `vector` 0.8.7 installed. Production deploy of
+  chart `0.1.2` / app `18.0.3` (revision 20, image digest
+  `sha256:9b062449b1a4cd9dc7677775521a6cd5b8d1da11c41d5c705d7f49d8a657d289`)
+  completed 2026-12-22. Journals 7811 -> 8216 (+405); `Meetings::SyncJournalsJob`
+  logged transient `PG::UniqueViolation` retries while syncing but finished;
+  no unfinished GoodJob rows remained. (Rehearsal: 7788 -> 8193.)
+- **DB connection fix (2026-12-22):** after the DDL migrations, creating an
+  attachment through the API returned HTTP 500
+  `ActiveRecord::PreparedStatementCacheExpired: cached plan must not change
+  result type`. It came from the DO **transaction-mode connection pool**
+  (`:25061/openproject_pool`) holding stale server-side prepared statements;
+  restarting the app pod did not clear it. Switched `DATABASE_URL` to the
+  **direct endpoint** (`:25060/openproject_glia`) in GitHub + K8s secrets and
+  restarted; attachment uploads immediately returned 201 (WP #1488 attachments
+  918-920). Connection count was ~37/100 before the switch, so direct
+  connections fit easily. If returning to the pool, use session mode or disable
+  Rails prepared statements. Also note direct connection avoids this class of
+  post-migration cache errors.
 - **Status categories:** 18 requires every status to have a category
   (`to_do`, `in_progress`, `closed`). Migration only auto-sets closed statuses.
   On 2026-12-22 the remaining statuses were assigned: To-do = New, In
@@ -173,8 +196,22 @@ If it fails, `helm uninstall openproject` + `helm install openproject . -n openp
   Final inspection (auto). This also keeps the VTODO export's status mapping
   correct (uncategorized in-progress statuses would export as NEEDS-ACTION).
 - **Type variant migration:** 18 created a `created_by_migration` Task variant
-  **"Task without Approved by"** (variant id 14) used by 105 projects. Review it
-  in Work package types administration before switching/deleting anything.
+  `Task without Approved by ` (variant id 14; **trailing space in DB name**)
+  used by **105 projects / 899 Task work packages**. Review it in Work package
+  types administration before switching/deleting anything. Lists:
+  `~/workspace/glia-server/openproject-task-without-approved-by-2026-12-22.csv`
+  and `...-projects-2026-12-22.csv`.
+- **GHCR build workflow issue (2026-12-22):** `build-image.yml` built 18.0.3
+  successfully but `GITHUB_TOKEN` was denied pushing to `ghcr.io/gliax/openproject`
+  (`denied: permission_denied: write_package`). The image was pushed manually
+  from the same commit with a `write:packages` token
+  (`gh auth token | docker login ghcr.io -u tareko --password-stdin`). Fix the
+  package/repo link or add a `GHCR_TOKEN` repo secret to the workflow before
+  relying on the Actions build path again.
+- **Live verification (2026-12-22):** login 200, API v3 200, attachment #1
+  sha256 matched backup, certificate Ready, pod healthy / 0 restarts, all 25
+  statuses categorized, no unfinished jobs. Local rehearsal additionally
+  verified meeting Markdown export, VTODO export and rollback to 17.6.0-vtodo2.
 - **Integrations:** Meetings API durations are now ISO 8601 strings; Nextcloud
   integration requires Nextcloud >=33 and OpenProject Integration app >=3.3.0.
 - **Rollback:** 18 migrations are forward-only. Rehearsed 2026-12-22: restore
@@ -204,6 +241,7 @@ If it fails, `helm uninstall openproject` + `helm install openproject . -n openp
 | `chart file … larger than the maximum file size 5242880` | missing `.helmignore`; big file in tree | keep `.helmignore`; never put backups/binaries in the chart dir |
 | Uploads fail at ~1 MB (HTTP 413) | ingress-nginx `client_max_body_size` defaults to `1m`; Ingress has no `proxy-body-size` | set `nginx.ingress.kubernetes.io/proxy-body-size: "100m"` (chart does) |
 | Uploads fail below the ingress limit | OpenProject `attachment_max_size` (KB) too low | set `OPENPROJECT_ATTACHMENT_MAX_SIZE` (KB) in the ConfigMap — `102400` = 100 MB |
+| Attachment upload returns HTTP 500 `ActiveRecord::PreparedStatementCacheExpired: cached plan must not change result type` | DO **transaction pool** (`:25061/openproject_pool`) has stale prepared statements after schema migrations | use the **direct endpoint** (`:25060/openproject_glia`) in `DATABASE_URL` (done 2026-12-22); or session pool / disable Rails prepared statements |
 | New pod `Pending: … untolerated taint node.kubernetes.io/memory-pressure` | node memory overcommitted; kubelet tainted the (pinned) node | chart tolerates the taint (rule 11); **root fix is right-sizing pod memory** — limit is 8Gi on an 8GB node |
 | Config/env change has no effect after a deploy | a ConfigMap change doesn't alter the Deployment spec → no rollout | chart's `checksum/config` annotation rolls the pod; else `kubectl rollout restart deploy/openproject` |
 
