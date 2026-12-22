@@ -6,11 +6,13 @@ name: build-image
 # so no extra secrets are needed.
 #
 # NOTE on base-image drift: the Dockerfile pins the upstream base
-# (`openproject/openproject:17.6.0`), which matches the image currently deployed
-# (ghcr.io/gliax/openproject:17.6.0, chart appVersion 17.6.0). Moving to a new
-# upstream tag is a deliberate OpenProject upgrade: bump the Dockerfile FROM,
-# chart `appVersion`/`image.tag`, build a new image tag, then deploy and run the
-# in-app migrations. See README.md "Image build & version drift".
+# (`openproject/openproject:18.0.3`), which matches the image currently deployed
+# (ghcr.io/gliax/openproject:18.0.3-vtodo2, chart appVersion 18.0.3). Moving to
+# a new upstream tag is a deliberate OpenProject upgrade: bump the Dockerfile
+# FROM, chart `appVersion`/`image.tag`, build a new image tag, then deploy and
+# run the in-app migrations. Build the image from a branch BEFORE merging the
+# chart bump to main, since deploy.yml auto-deploys main. See README.md
+# "Image build & version drift".
 
 on:
   workflow_dispatch:
@@ -18,7 +20,7 @@ on:
       tag:
         description: "Image tag to publish (also pushed as :latest)"
         required: true
-        default: "17.0.4"
+        default: "18.0.3-vtodo2"
 
 jobs:
   build:

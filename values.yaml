@@ -13,8 +13,10 @@ image:
   # iCal VTODO export patch on top of the upstream all-in-one image. See
   # Dockerfile + build-image.yml.
   repository: ghcr.io/gliax/openproject
-  tag: "17.6.0-vtodo2"
-  pullPolicy: Always
+  # Unique tag per build. With IfNotPresent the node caches by tag, so never
+  # re-push an existing tag; publish a new tag for every rebuild.
+  tag: "18.0.3-vtodo2"
+  pullPolicy: IfNotPresent
 
 replicaCount: 1
 # OpenProject's all-in-one image runs web+worker+scheduler under one supervisord
